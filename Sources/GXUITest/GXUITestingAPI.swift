@@ -1092,13 +1092,30 @@ fileprivate func _findApplicationBarElement(_ searchIds: [ElementSearchIdentifie
 	let appBar = _applicationBarQuery()
 	var controlElement = _findElement(searchIds, searchRoot: .second(appBar), elementTypes: elementTypes, timeout: 0)
 	if controlElement == nil {
-		/// Low priority actions may not be present directly on screen, they may appear in an action sheet after tapping the "more" button
-		let moreActionsButton = appBar.descendants(matching: .button).matching(identifier: GXAccessibilityTag.moreAction.tagString).firstMatch
-		if moreActionsButton.exists {
+		/// Low priority actions may not be present directly on screen, they may appear after tapping the "more" (overflow) button
+		let moreActionsButton: XCUIElement? = {
+			let moreActionIdentifiers = ["OverflowBarButtonItem", "TopOverflowBarButtonItem", GXAccessibilityTag.moreAction.tagString]
+			if let buttonById = moreActionIdentifiers.compactMapFirst(transform: { identifier in
+				let button = appBar.descendants(matching: .button).matching(identifier: identifier).firstMatch
+				return button.exists ? button : nil
+			}) {
+				return buttonById
+			}
+			/// Since iOS 26 (Liquid Glass) the app bar uses the system overflow button, which has no GeneXus identifier and is exposed by its "More" label
+			return _findElement(ElementSearchIdentifier.target("More"), searchRoot: .second(appBar), timeout: 0)
+		}()
+		if let moreActionsButton {
 			moreActionsButton.tap()
-			let sheetElement = XCUIApplication().sheets.firstMatch
-			if sheetElement.exists {
-				controlElement = _findElement(searchIds, searchRoot: sheetElement, elementTypes: elementTypes, timeout: 0)
+			/// The overflow actions may be presented as a legacy action sheet or, since iOS 26 (Liquid Glass), as a system menu
+			let application = XCUIApplication()
+			for overflowRoot in [application.sheets.firstMatch, application.menus.firstMatch] where controlElement == nil {
+				if overflowRoot.exists {
+					controlElement = _findElement(searchIds, searchRoot: overflowRoot, elementTypes: elementTypes, timeout: 0)
+				}
+			}
+			if controlElement == nil {
+				/// Fallback: the overflow action may be exposed outside a sheet/menu container (e.g. iOS 26 system overflow), search the whole app
+				controlElement = _findElement(searchIds, searchRoot: application, elementTypes: elementTypes, timeout: timeout)
 			}
 		}
 		if controlElement == nil, timeout > 0 {
